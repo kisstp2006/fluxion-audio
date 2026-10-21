@@ -140,7 +140,7 @@ pub fn write(gpa: Allocator, comptime T: type, channels: u16, sample_rate: u32, 
     try appendInt(gpa, &out, u32, data_size);
     for (samples) |sample| {
         if (is_float) {
-            try appendInt(gpa, &out, std.meta.Int(.unsigned, width * 8), @bitCast(sample));
+            try appendInt(gpa, &out, @Int(.unsigned, width * 8), @bitCast(sample));
         } else if (T == u8) {
             try out.append(gpa, sample);
         } else try appendInt(gpa, &out, T, sample);

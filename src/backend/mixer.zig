@@ -466,7 +466,7 @@ test "setPitch reaches an already-playing voice" {
     var device = try Device.init(testing.allocator, .{ .backend = .mixer });
     defer device.deinit();
 
-    const tone = [_]i16{16384} ** 64;
+    const tone = @as([64]i16, @splat(16384));
     const clip = try device.loadClip(.{ .format = .pcm_s16, .bytes = std.mem.sliceAsBytes(&tone), .channels = 1 });
     const voice = try device.play(clip, .{});
     defer device.stop(voice);
@@ -651,7 +651,7 @@ test "a voice at twice the speed plays its clip in half the time" {
     var device = try Device.init(testing.allocator, .{ .backend = .mixer });
     defer device.deinit();
 
-    const clip = try monoClip(&device, &(.{8192} ** 64));
+    const clip = try monoClip(&device, &(@as([64]i16, @splat(8192))));
     const voice = try device.play(clip, .{ .speed = 2 });
     defer device.stop(voice);
 
@@ -671,7 +671,7 @@ test "a playing voice is moved into a submix, and takes its volume from there" {
 
     const quiet = try device.createSubmix(.{ .volume = 0.5 });
     defer device.destroySubmix(quiet);
-    const clip = try monoClip(&device, &(.{16384} ** 4));
+    const clip = try monoClip(&device, &(@as([4]i16, @splat(16384))));
     const voice = try device.play(clip, .{});
     defer device.stop(voice);
 

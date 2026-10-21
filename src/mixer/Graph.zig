@@ -107,7 +107,7 @@ pub fn deinit(self: *Graph) void {
 /// An id for a new object: one let go of, smallest first, or the next.
 pub fn nextId(self: *Graph) Id {
     if (self.free_ids.items.len > 0) {
-        const least = std.mem.indexOfMin(Id, self.free_ids.items);
+        const least = std.mem.findMin(Id, self.free_ids.items);
         return self.free_ids.swapRemove(least);
     }
     self.last_id += 1;

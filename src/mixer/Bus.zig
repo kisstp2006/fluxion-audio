@@ -50,7 +50,7 @@ pub fn setOutput(self: *Bus, gpa: Allocator, output: ?*Bus) Allocator.Error!void
 }
 
 pub fn addProcessor(self: *Bus, gpa: Allocator, processor: *Processor) Allocator.Error!void {
-    if (std.mem.indexOfScalar(*Processor, self.processors.items, processor) != null) return;
+    if (std.mem.findScalar(*Processor, self.processors.items, processor) != null) return;
     try self.processors.ensureUnusedCapacity(gpa, 1);
     if (processor.bus) |old| old.removeProcessor(processor);
     processor.bus = self;
@@ -58,7 +58,7 @@ pub fn addProcessor(self: *Bus, gpa: Allocator, processor: *Processor) Allocator
 }
 
 pub fn removeProcessor(self: *Bus, processor: *Processor) void {
-    const at = std.mem.indexOfScalar(*Processor, self.processors.items, processor) orelse return;
+    const at = std.mem.findScalar(*Processor, self.processors.items, processor) orelse return;
     processor.bus = null;
     _ = self.processors.orderedRemove(at);
 }
@@ -68,17 +68,17 @@ pub fn addInputStream(self: *Bus, gpa: Allocator, stream: *Stream) Allocator.Err
 }
 
 pub fn removeInputStream(self: *Bus, stream: *Stream) void {
-    const at = std.mem.indexOfScalar(*Stream, self.input_streams.items, stream) orelse return;
+    const at = std.mem.findScalar(*Stream, self.input_streams.items, stream) orelse return;
     _ = self.input_streams.orderedRemove(at);
 }
 
 fn removeInputBus(self: *Bus, bus: *Bus) void {
-    const at = std.mem.indexOfScalar(*Bus, self.input_buses.items, bus) orelse return;
+    const at = std.mem.findScalar(*Bus, self.input_buses.items, bus) orelse return;
     _ = self.input_buses.orderedRemove(at);
 }
 
 fn addUnique(comptime T: type, gpa: Allocator, list: *std.ArrayList(T), item: T) Allocator.Error!void {
-    if (std.mem.indexOfScalar(T, list.items, item) == null) try list.append(gpa, item);
+    if (std.mem.findScalar(T, list.items, item) == null) try list.append(gpa, item);
 }
 
 /// `frames` of `channels` at `sample_rate` into `samples`, planar by

@@ -294,7 +294,7 @@ test "a voice on the sound card moves on with the clock, read from this thread" 
     try testing.expectEqual(types.Backend.wasapi, device.info().backend);
 
     // Silence, so nothing is heard.
-    const silence = [_]i16{0} ** 44100;
+    const silence = @as([44100]i16, @splat(0));
     const clip = try device.loadClip(.{ .format = .pcm_s16, .bytes = std.mem.sliceAsBytes(&silence), .channels = 1 });
     const voice = try device.play(clip, .{});
     Sleep(300);

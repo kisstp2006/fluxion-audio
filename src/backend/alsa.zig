@@ -14,7 +14,7 @@ const Allocator = std.mem.Allocator;
 const types = @import("../types.zig");
 const backend = @import("../backend.zig");
 const mixer_backend = @import("mixer.zig");
-const c = @cImport(@cInclude("output.h"));
+const c = @import("output_c");
 
 const Alsa = struct {
     gpa: Allocator,
@@ -60,7 +60,7 @@ test "a voice on the default device moves on with the clock, and no further ahea
     try testing.expectEqual(types.Backend.alsa, device.info().backend);
 
     // Four seconds of silence, so nothing is heard.
-    const silence = [_]i16{0} ** (44100 * 4);
+    const silence = @as([44100 * 4]i16, @splat(0));
     const clip = try device.loadClip(.{ .format = .pcm_s16, .bytes = std.mem.sliceAsBytes(&silence), .channels = 1 });
     const voice = try device.play(clip, .{});
     try std.Io.sleep(testing.io, .fromMilliseconds(300), .awake);

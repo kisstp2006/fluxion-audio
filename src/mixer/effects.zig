@@ -204,9 +204,9 @@ const Shifter = struct {
             fft(1, &self.work);
             for (0..size) |k| self.output[k] += 2 * self.window[k] * self.work[k].re / (half * oversampling);
             @memcpy(self.out_fifo[0..step], self.output[0..step]);
-            std.mem.copyForwards(f32, self.output[0 .. 2 * size - step], self.output[step .. 2 * size]);
+            @memmove(self.output[0 .. 2 * size - step], self.output[step .. 2 * size]);
             @memset(self.output[size..], 0);
-            std.mem.copyForwards(f32, self.in_fifo[0..latency], self.in_fifo[step..size]);
+            @memmove(self.in_fifo[0..latency], self.in_fifo[step..size]);
         }
     }
 

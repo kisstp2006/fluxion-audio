@@ -10,7 +10,7 @@ const audio = @import("fluxion_audio");
 extern "kernel32" fn Sleep(milliseconds: u32) callconv(.winapi) void;
 
 pub fn main() !void {
-    var gpa_state: std.heap.DebugAllocator(.{}) = .init;
+    var gpa_state: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa_state.deinit();
     const gpa = gpa_state.allocator();
 

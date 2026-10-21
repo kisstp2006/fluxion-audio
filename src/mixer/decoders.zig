@@ -6,13 +6,7 @@
 //! declarations come in
 //! here; neither is given a file, only bytes already in memory.
 
-pub const c = @cImport({
-    @cDefine("STB_VORBIS_HEADER_ONLY", "1");
-    @cDefine("STB_VORBIS_NO_STDIO", "1");
-    @cInclude("third_party/stb_vorbis.c");
-    @cDefine("MINIMP3_FLOAT_OUTPUT", "1");
-    @cInclude("third_party/minimp3.h");
-});
+pub const c = @import("decoders_c");
 
 /// The most samples one MPEG frame decodes to, every channel together.
 pub const mp3_max_samples = 1152 * 2;

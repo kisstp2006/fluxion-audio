@@ -1,7 +1,7 @@
 # Fluxion Audio
 
 Clips, voices, and one mixer graph underneath, on whichever sound API the
-machine has. For Zig 0.16.
+machine has. For Zig 0.17.
 
 | Module | What it is |
 | --- | --- |

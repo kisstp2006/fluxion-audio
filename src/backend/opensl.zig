@@ -14,7 +14,7 @@ const Allocator = std.mem.Allocator;
 const types = @import("../types.zig");
 const backend = @import("../backend.zig");
 const mixer_backend = @import("mixer.zig");
-const c = @cImport(@cInclude("output.h"));
+const c = @import("output_c");
 
 const OpenSl = struct {
     gpa: Allocator,

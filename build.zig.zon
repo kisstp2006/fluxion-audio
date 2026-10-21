@@ -3,7 +3,7 @@
 .{
     .name = .fluxion_audio,
     .version = "0.1.0",
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
     .fingerprint = 0xe7d490af375dfeb8,
     .dependencies = .{
         // Generational handles: what a clip and a voice are known by, so a

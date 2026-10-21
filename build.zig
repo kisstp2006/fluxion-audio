@@ -37,6 +37,9 @@ pub fn build(b: *std.Build) void {
     // int, which is right on every target and stops such a build - an Ogg
     // page whose checksum has its top bit set, half of all there are.
     mod.addIncludePath(b.path("src/native"));
+    // What Zig sees of the C: the two decoders' declarations, and the backends' output.
+    mod.addImport("decoders_c", translateHeader(b, target, optimize, "src/native/decoders.h"));
+    mod.addImport("output_c", translateHeader(b, target, optimize, "src/native/output.h"));
     mod.addCSourceFiles(.{ .files = &.{ "src/native/vorbis.c", "src/native/mp3.c" }, .flags = &.{"-fno-sanitize=undefined"} });
 
     // The `wasapi` backend's COM calls - a base OS component on every
@@ -101,4 +104,17 @@ pub fn build(b: *std.Build) void {
         run_tone.step.dependOn(b.getInstallStep());
         b.step("example-tone", "Play a one-second tone through WASAPI").dependOn(&run_tone.step);
     }
+}
+
+/// A header of this package's C as Zig sees it: translated, which is what
+/// `@cImport` of it was before Zig took that builtin away.
+fn translateHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, header: []const u8) *std.Build.Module {
+    const translate = b.addTranslateC(.{
+        .root_source_file = b.path(header),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    translate.addIncludePath(b.path("src/native"));
+    return translate.createModule();
 }

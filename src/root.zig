@@ -65,6 +65,6 @@ test {
     _ = @import("backend/none.zig");
     _ = @import("backend/mixer.zig");
     const builtin = @import("builtin");
-    if (builtin.os.tag == .windows) _ = @import("backend/wasapi.zig");
-    if (builtin.os.tag == .linux and !builtin.abi.isAndroid()) _ = @import("backend/alsa.zig");
+    if (builtin.target.os.tag == .windows) _ = @import("backend/wasapi.zig");
+    if (builtin.target.os.tag == .linux and !builtin.target.abi.isAndroid()) _ = @import("backend/alsa.zig");
 }

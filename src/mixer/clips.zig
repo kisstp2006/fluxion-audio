@@ -436,7 +436,7 @@ test "an Ogg Vorbis clip is read whatever its pages' checksums are: one with its
     // time, shifting the top one into the sign of an int, which a build
     // with its checks on stopped at - half of every game's sounds.
     const bytes = @embedFile("testdata/tone.ogg");
-    try std.testing.expect(bytes[std.mem.lastIndexOf(u8, bytes, "OggS").? + 25] >= 0x80);
+    try std.testing.expect(bytes[std.mem.findLast(u8, bytes, "OggS").? + 25] >= 0x80);
     const data = try Data.initVorbis(std.testing.allocator, bytes);
     defer data.destroy(std.testing.allocator);
     try std.testing.expectEqual(@as(u32, 1), data.channels);

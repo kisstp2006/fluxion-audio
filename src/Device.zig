@@ -29,12 +29,12 @@ const backend = @import("backend.zig");
 const wav = @import("wav.zig");
 
 const is_android = builtin.target.abi == .android;
-const is_linux_desktop = builtin.os.tag == .linux and !is_android;
-const is_web = builtin.cpu.arch.isWasm();
+const is_linux_desktop = builtin.target.os.tag == .linux and !is_android;
+const is_web = builtin.target.cpu.arch.isWasm();
 
 const none_backend = @import("backend/none.zig");
 const mixer_backend = @import("backend/mixer.zig");
-const wasapi_backend = if (builtin.os.tag == .windows) @import("backend/wasapi.zig") else void;
+const wasapi_backend = if (builtin.target.os.tag == .windows) @import("backend/wasapi.zig") else void;
 const alsa_backend = if (is_linux_desktop) @import("backend/alsa.zig") else void;
 const opensl_backend = if (is_android) @import("backend/opensl.zig") else void;
 const web_backend = if (is_web) @import("backend/web.zig") else void;
@@ -56,7 +56,7 @@ submixes: resources.SubmixTable = .empty,
 
 /// Which backends this build could open. `.none` is always among them.
 pub fn available() []const types.Backend {
-    return if (builtin.os.tag == .windows)
+    return if (builtin.target.os.tag == .windows)
         &.{ .none, .mixer, .wasapi }
     else if (is_linux_desktop)
         &.{ .none, .mixer, .alsa }
@@ -78,7 +78,7 @@ pub fn opener(which: types.Backend) ?backend.Opener {
     return switch (which) {
         .none => .{ .name = "none", .tag = .none, .open = none_backend.open },
         .mixer => .{ .name = "mixer", .tag = .mixer, .open = mixer_backend.open },
-        .wasapi => if (builtin.os.tag == .windows) .{ .name = "wasapi", .tag = .wasapi, .open = wasapi_backend.open } else null,
+        .wasapi => if (builtin.target.os.tag == .windows) .{ .name = "wasapi", .tag = .wasapi, .open = wasapi_backend.open } else null,
         .alsa => if (is_linux_desktop) .{ .name = "alsa", .tag = .alsa, .open = alsa_backend.open } else null,
         .opensl => if (is_android) .{ .name = "opensl", .tag = .opensl, .open = opensl_backend.open } else null,
         .web => if (is_web) .{ .name = "web", .tag = .web, .open = web_backend.open } else null,
@@ -430,7 +430,7 @@ test "a WAVE file is read on any backend, and says what it is" {
     var device = try Device.init(testing.allocator, .{});
     defer device.deinit();
 
-    const file = try wav.write(testing.allocator, i16, 2, 22050, &(.{0} ** 44100));
+    const file = try wav.write(testing.allocator, i16, 2, 22050, &(@as([44100]i16, @splat(0))));
     defer testing.allocator.free(file);
     const clip = try device.loadClip(.{ .format = .wav, .bytes = file });
     const about = device.clipInfo(clip).?;
@@ -444,7 +444,7 @@ test "a clip let go of stops what plays it first" {
     var device = try Device.init(testing.allocator, .{ .backend = .mixer });
     defer device.deinit();
 
-    const tone = [_]i16{16384} ** 8;
+    const tone = @as([8]i16, @splat(16384));
     const clip = try device.loadClip(.{ .format = .pcm_s16, .bytes = std.mem.sliceAsBytes(&tone), .channels = 1 });
     const voice = try device.play(clip, .{});
     device.unloadClip(clip);
