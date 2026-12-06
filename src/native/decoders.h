@@ -7,3 +7,9 @@
 #include "third_party/stb_vorbis.c"
 #define MINIMP3_FLOAT_OUTPUT 1
 #include "third_party/minimp3.h"
+
+/* vorbis.c's own: a second stream of a clip's bytes that shares the setup of
+ * one opened with stb_vorbis_open_memory and never read from, for as long as
+ * that one is open. */
+stb_vorbis *fluxion_vorbis_clone(const stb_vorbis *source);
+void fluxion_vorbis_close_clone(stb_vorbis *clone);

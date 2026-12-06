@@ -44,6 +44,10 @@ pub const Data = struct {
     pub const Vorbis = struct {
         encoded: []u8,
         frames: u64,
+        /// The stream opened once, at load, and never read: each voice's
+        /// reader is a clone of it, sharing its setup - codebooks and tables -
+        /// rather than reading the setup header again.
+        setup: *c.stb_vorbis,
     };
 
     pub const Mp3 = struct {
@@ -80,14 +84,20 @@ pub const Data = struct {
         if (bytes.len > std.math.maxInt(c_int)) return error.DecodeFailed;
         const encoded = try gpa.dupe(u8, bytes);
         errdefer gpa.free(encoded);
-        const vorbis = c.stb_vorbis_open_memory(encoded.ptr, @intCast(encoded.len), null, null) orelse return error.DecodeFailed;
-        defer c.stb_vorbis_close(vorbis);
-        const info = c.stb_vorbis_get_info(vorbis);
+        const setup = c.stb_vorbis_open_memory(encoded.ptr, @intCast(encoded.len), null, null) orelse return error.DecodeFailed;
+        errdefer c.stb_vorbis_close(setup);
+        const info = c.stb_vorbis_get_info(setup);
         if (info.channels <= 0) return error.DecodeFailed;
+        // The length is found by reading to the last page: on a clone, so
+        // the setup stays as it was opened.
+        const probe = c.fluxion_vorbis_clone(setup) orelse return error.OutOfMemory;
+        const length = c.stb_vorbis_stream_length_in_samples(probe);
+        c.fluxion_vorbis_close_clone(probe);
         const self = try gpa.create(Data);
         self.* = .{ .channels = @intCast(info.channels), .sample_rate = info.sample_rate, .kind = .{ .vorbis = .{
             .encoded = encoded,
-            .frames = c.stb_vorbis_stream_length_in_samples(vorbis),
+            .frames = length,
+            .setup = setup,
         } } };
         return self;
     }
@@ -158,7 +168,10 @@ pub const Data = struct {
         switch (self.kind) {
             .pcm => |samples| gpa.free(samples),
             .oscillator => {},
-            .vorbis => |vorbis| gpa.free(vorbis.encoded),
+            .vorbis => |vorbis| {
+                c.stb_vorbis_close(vorbis.setup);
+                gpa.free(vorbis.encoded);
+            },
             .mp3 => |mp3| {
                 gpa.free(mp3.encoded);
                 gpa.free(mp3.index);
@@ -315,16 +328,19 @@ pub const VorbisReader = struct {
     /// Where each channel's samples go, for one read.
     channels: []?[*]f32,
 
+    /// A clone of the clip's setup stream: a few small buffers copied, not
+    /// the setup header read again - exactly the stream a fresh open gives.
     fn init(gpa: Allocator, channels: u32, data: Data.Vorbis) Allocator.Error!VorbisReader {
         const pointers = try gpa.alloc(?[*]f32, channels);
+        errdefer gpa.free(pointers);
         return .{
-            .vorbis = c.stb_vorbis_open_memory(data.encoded.ptr, @intCast(data.encoded.len), null, null),
+            .vorbis = c.fluxion_vorbis_clone(data.setup) orelse return error.OutOfMemory,
             .channels = pointers,
         };
     }
 
     fn deinit(self: *VorbisReader, gpa: Allocator) void {
-        if (self.vorbis) |vorbis| c.stb_vorbis_close(vorbis);
+        if (self.vorbis) |vorbis| c.fluxion_vorbis_close_clone(vorbis);
         gpa.free(self.channels);
     }
 
@@ -373,17 +389,20 @@ pub const Mp3Reader = struct {
                 continue;
             }
             const taken: u32 = @intCast(@min(@as(u64, @min(count - got, self.decoded - self.at)), self.left));
-            for (0..taken) |frame| {
-                const from = self.pcm[(self.at + frame) * self.frame_channels ..];
+            if (self.frame_channels == 1) {
+                // Mono: the one run of samples into every channel.
+                const from = self.pcm[self.at..][0..taken];
+                for (0..channels) |channel| @memcpy(out[channel * stride + offset + got ..][0..taken], from);
+            } else if (self.frame_channels == channels) {
+                // Interleaved apart, a channel at a time.
                 for (0..channels) |channel| {
-                    const sample = if (self.frame_channels == channels)
-                        from[channel]
-                    else if (self.frame_channels == 1)
-                        from[0]
-                    else
-                        (from[0] + from[1]) * 0.5;
-                    out[channel * stride + offset + got + frame] = sample;
+                    const to = out[channel * stride + offset + got ..][0..taken];
+                    for (to, 0..) |*sample, frame| sample.* = self.pcm[(self.at + frame) * channels + channel];
                 }
+            } else for (0..taken) |frame| {
+                // Two channels to one.
+                const from = self.pcm[(self.at + frame) * self.frame_channels ..];
+                for (0..channels) |channel| out[channel * stride + offset + got + frame] = (from[0] + from[1]) * 0.5;
             }
             self.at += taken;
             got += taken;
@@ -442,4 +461,39 @@ test "an Ogg Vorbis clip is read whatever its pages' checksums are: one with its
     try std.testing.expectEqual(@as(u32, 1), data.channels);
     try std.testing.expectEqual(@as(u32, 22050), data.sample_rate);
     try std.testing.expect(data.frames() > 1000 and data.frames() < 1200);
+}
+
+test "a voice of an Ogg Vorbis clip decodes what a stream opened anew does, sharing the clip's setup" {
+    const gpa = std.testing.allocator;
+    const bytes = @embedFile("testdata/tone.ogg");
+    const data = try Data.initVorbis(gpa, bytes);
+    defer data.destroy(gpa);
+
+    const fresh = c.stb_vorbis_open_memory(bytes.ptr, bytes.len, null, null).?;
+    defer c.stb_vorbis_close(fresh);
+    var want: [2048]f32 = undefined;
+    var want_channels = [_]?[*]f32{&want};
+    const want_count = c.stb_vorbis_get_samples_float(fresh, 1, @ptrCast(&want_channels), want.len);
+    try std.testing.expect(want_count > 1000);
+
+    // Two voices at once, the second started part-way through the first.
+    var first = try data.reader(gpa);
+    defer first.deinit(gpa);
+    var got: [2048]f32 = @splat(0);
+    try std.testing.expectEqual(@as(u32, 300), first.read(data, &got, got.len, 0, 300));
+    var second = try data.reader(gpa);
+    defer second.deinit(gpa);
+    var again: [2048]f32 = @splat(0);
+    const second_count = second.read(data, &again, again.len, 0, again.len);
+    const first_count = 300 + first.read(data, &got, got.len, 300, got.len - 300);
+    try std.testing.expectEqual(@as(u32, @intCast(want_count)), first_count);
+    try std.testing.expectEqual(first_count, second_count);
+    try std.testing.expectEqualSlices(u32, @ptrCast(want[0..first_count]), @ptrCast(got[0..first_count]));
+    try std.testing.expectEqualSlices(u32, @ptrCast(want[0..first_count]), @ptrCast(again[0..first_count]));
+
+    // And round again from the start, as a loop goes.
+    first.rewind(data, 0);
+    @memset(&got, 0);
+    try std.testing.expectEqual(first_count, first.read(data, &got, got.len, 0, got.len));
+    try std.testing.expectEqualSlices(u32, @ptrCast(want[0..first_count]), @ptrCast(got[0..first_count]));
 }

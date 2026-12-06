@@ -89,37 +89,152 @@ pub fn generate(self: *Bus, gpa: Allocator, frames: u32, channels: u32, sample_r
     @memset(samples.items, 0);
 
     for (self.input_buses.items) |bus| {
+        // A voice's bus - one stream, and a gain and a pan - straight into
+        // this one's samples, in one pass rather than five.
+        if (try bus.addSimple(gpa, frames, channels, sample_rate, samples.items, &self.buffer)) continue;
         try bus.generate(gpa, frames, channels, sample_rate, &self.buffer);
-        for (samples.items, self.buffer.items) |*sample, added| sample.* += added;
+        add(samples.items, self.buffer.items);
     }
 
     for (self.input_streams.items) |stream| {
         if (!stream.playing) continue;
-        const source_rate = stream.data.sample_rate;
-        const source_channels = stream.data.channels;
-
-        // How many of the clip's frames these are: its rate against the
-        // output's, times the voice's speed, and what the last mix owed
-        // carried over, so a rate that is no whole number of frames a mix
-        // keeps its time.
-        const exact = @as(f64, @floatFromInt(frames)) * @as(f64, @floatFromInt(source_rate)) * @as(f64, stream.speed) / @as(f64, @floatFromInt(sample_rate)) + stream.carry;
-        const source_frames: u32 = @intFromFloat(@max(exact, 1));
-        stream.carry = std.math.clamp(exact - @as(f64, @floatFromInt(source_frames)), -1, 1);
-
-        if (source_frames != frames) {
-            try stream.generate(gpa, source_frames, &self.resample_buffer);
-            try resample(gpa, source_channels, source_frames, self.resample_buffer.items, frames, &self.mix_buffer);
-        } else try stream.generate(gpa, frames, &self.mix_buffer);
-
-        const mixed = if (source_channels != channels) blk: {
-            try convert(gpa, frames, source_channels, self.mix_buffer.items, channels, &self.buffer);
-            break :blk self.buffer.items;
-        } else self.mix_buffer.items;
-        for (samples.items, mixed) |*sample, added| sample.* += added;
+        const mixed = try self.streamSamples(gpa, stream, sourceFrames(stream, frames, sample_rate), frames, channels, &self.buffer);
+        add(samples.items, mixed);
     }
 
     for (self.processors.items) |processor| {
         if (processor.enabled) processor.process(gpa, frames, channels, sample_rate, samples.items);
+    }
+}
+
+/// What `stream` plays over `frames` of the output - `source_frames` of
+/// its own - in `channels`: resampled and mixed up or down as need be, in
+/// one of this bus's buffers or `converted`.
+fn streamSamples(self: *Bus, gpa: Allocator, stream: *Stream, source_frames: u32, frames: u32, channels: u32, converted: *std.ArrayList(f32)) Allocator.Error![]const f32 {
+    const source_channels = stream.data.channels;
+    if (source_frames != frames) {
+        try stream.generate(gpa, source_frames, &self.resample_buffer);
+        try resample(gpa, source_channels, source_frames, self.resample_buffer.items, frames, &self.mix_buffer);
+    } else try stream.generate(gpa, frames, &self.mix_buffer);
+
+    if (source_channels == channels) return self.mix_buffer.items;
+    try convert(gpa, frames, source_channels, self.mix_buffer.items, channels, converted);
+    return converted.items;
+}
+
+/// How many of the clip's frames these are: its rate against the output's,
+/// times the voice's speed, and what the last mix owed carried over, so a
+/// rate that is no whole number of frames a mix keeps its time.
+fn sourceFrames(stream: *Stream, frames: u32, sample_rate: u32) u32 {
+    const exact = @as(f64, @floatFromInt(frames)) * @as(f64, @floatFromInt(stream.data.sample_rate)) * @as(f64, stream.speed) / @as(f64, @floatFromInt(sample_rate)) + stream.carry;
+    const source_frames: u32 = @intFromFloat(@max(exact, 1));
+    stream.carry = std.math.clamp(exact - @as(f64, @floatFromInt(source_frames)), -1, 1);
+    return source_frames;
+}
+
+fn add(samples: []f32, added: []const f32) void {
+    for (samples, added) |*sample, a| sample.* += a;
+}
+
+/// The most processors `addSimple` takes on a bus.
+const simple_factors = 4;
+
+/// This bus's samples added to `into` with nothing in between, when all it
+/// is is one stream through processors that only scale each channel - a
+/// gain, a pan, a pitch left at 1 - which is a voice's bus: each sample
+/// times each factor in the processors' order, then added, exactly as
+/// `generate` and the adding after it would have it, without the five
+/// passes over a buffer of its own. False, and nothing done, for any other
+/// bus. `scratch` is the caller's, for mixing the stream's channels up or
+/// down.
+fn addSimple(self: *Bus, gpa: Allocator, frames: u32, channels: u32, sample_rate: u32, into: []f32, scratch: *std.ArrayList(f32)) Allocator.Error!bool {
+    if (self.input_buses.items.len != 0 or self.input_streams.items.len != 1) return false;
+    if (channels > 8 or self.processors.items.len > simple_factors) return false;
+    // Each channel's factors, in order.
+    var factors: [8][simple_factors]f32 = undefined;
+    var count: usize = 0;
+    for (self.processors.items) |processor| {
+        if (!processor.enabled) continue;
+        switch (processor.kind) {
+            .gain => |gain| {
+                for (0..channels) |channel| factors[channel][count] = gain;
+                count += 1;
+            },
+            .pan => |pan| {
+                if (channels != 2) continue;
+                factors[0][count] = if (pan <= 0) 1 else 1 - pan;
+                factors[1][count] = if (pan >= 0) 1 else 1 + pan;
+                count += 1;
+            },
+            .pitch => |pitch| if (pitch.pitch != 1) return false,
+        }
+    }
+    // A factor that is no number, or none that is finite, would make
+    // something of the silence a stopped stream leaves.
+    for (factors[0..channels]) |channel_factors| {
+        for (channel_factors[0..count]) |factor| if (!std.math.isFinite(factor)) return false;
+    }
+
+    const stream = self.input_streams.items[0];
+    // Silence, which scaled and added changes nothing.
+    if (!stream.playing) return true;
+
+    const source_channels = stream.data.channels;
+    const n: usize = frames;
+    const source_frames = sourceFrames(stream, frames, sample_rate);
+    const mono_on_two = source_channels == 1 and channels == 2;
+    // Samples in memory in the output's channels or mono on two: read where
+    // they are, not copied first - and resampled from there, at another
+    // rate or speed.
+    if (source_channels == channels or mono_on_two) {
+        if (stream.takeInPlace(source_frames)) |in_place| {
+            const read_channels = if (mono_on_two) 1 else channels;
+            var source = in_place.samples;
+            var stride = in_place.stride;
+            if (source_frames != frames) {
+                try resampleStrided(gpa, read_channels, source_frames, source, stride, frames, &self.mix_buffer);
+                source = self.mix_buffer.items;
+                stride = n;
+            }
+            for (0..channels) |channel| {
+                const from = if (mono_on_two) 0 else channel;
+                scaleAdd(into[channel * n ..][0..n], source[from * stride ..][0..n], factors[channel][0..count]);
+            }
+            return true;
+        }
+    }
+    // Mono on two channels: the one channel read twice, not copied to two.
+    const mixed = try self.streamSamples(gpa, stream, source_frames, frames, if (mono_on_two) 1 else channels, scratch);
+    for (0..channels) |channel| {
+        const from = if (mono_on_two) 0 else channel;
+        scaleAdd(into[channel * n ..][0..n], mixed[from * n ..][0..n], factors[channel][0..count]);
+    }
+    return true;
+}
+
+/// `into[i] += source[i] * factors[0] * factors[1] ...`, multiplied in that
+/// order.
+fn scaleAdd(into: []f32, source: []const f32, factors: []const f32) void {
+    switch (factors.len) {
+        inline 0...simple_factors => |count| {
+            const lanes = 8;
+            const V = @Vector(lanes, f32);
+            var splats: [count]V = undefined;
+            inline for (&splats, 0..) |*splat, k| splat.* = @splat(factors[k]);
+            var i: usize = 0;
+            while (i + lanes <= into.len) : (i += lanes) {
+                var v: V = source[i..][0..lanes].*;
+                inline for (splats) |factor| v *= factor;
+                const sum: V = into[i..][0..lanes].*;
+                into[i..][0..lanes].* = sum + v;
+            }
+            while (i < into.len) : (i += 1) {
+                var v = source[i];
+                inline for (0..count) |k| v *= factors[k];
+                into[i] += v;
+            }
+        },
+        else => unreachable,
     }
 }
 
@@ -128,29 +243,57 @@ pub fn generate(self: *Bus, gpa: Allocator, frames: u32, channels: u32, sample_r
 fn resample(gpa: Allocator, channels: u32, source_frames: u32, source: []const f32, frames: u32, samples: *std.ArrayList(f32)) Allocator.Error!void {
     try samples.resize(gpa, @as(usize, frames) * channels);
     if (source_frames == frames) return @memcpy(samples.items, source);
+    return resampleStrided(gpa, channels, source_frames, source, source_frames, frames, samples);
+}
+
+/// `resample`, channel `c` of the source at `source[c * stride ..]`.
+fn resampleStrided(gpa: Allocator, channels: u32, source_frames: u32, source: []const f32, stride: usize, frames: u32, samples: *std.ArrayList(f32)) Allocator.Error!void {
+    try samples.resize(gpa, @as(usize, frames) * channels);
     if (source_frames < 2 or frames < 2) {
         // Too few on either side to lay one across the other: the last of
         // the source held.
         @memset(samples.items, 0);
         if (source_frames == 0) return;
-        for (0..channels) |channel| @memset(samples.items[channel * frames ..][0..frames], source[channel * source_frames + source_frames - 1]);
+        for (0..channels) |channel| @memset(samples.items[channel * frames ..][0..frames], source[channel * stride + source_frames - 1]);
         return;
     }
     // Each frame's place worked out on its own, not added up: a sum drifts,
     // and past the source's last pair.
     const scale = @as(f64, @floatFromInt(source_frames - 1)) / @as(f64, @floatFromInt(frames - 1));
-    for (0..frames - 1) |frame| {
-        const position = @as(f64, @floatFromInt(frame)) * scale;
-        const current = @min(@as(usize, @intFromFloat(position)), source_frames - 2);
-        const fraction: f32 = @floatCast(position - @as(f64, @floatFromInt(current)));
+    // A run of frames at a time: where each falls in the source worked out
+    // once, then each channel laid over them.
+    const run = 64;
+    const lanes = 8;
+    const D = @Vector(lanes, f64);
+    const U = @Vector(lanes, u32);
+    const V = @Vector(lanes, f32);
+    const last_pair: U = @splat(source_frames - 2);
+    var currents: [run]u32 = undefined;
+    var fractions: [run]f32 = undefined;
+    var start: u32 = 0;
+    while (start < frames - 1) : (start += run) {
+        const count = @min(run, frames - 1 - start);
+        var at: u32 = 0;
+        while (at < count) : (at += lanes) {
+            const frame = @as(U, @splat(start + at)) + std.simd.iota(u32, lanes);
+            const position = @as(D, @floatFromInt(frame)) * @as(D, @splat(scale));
+            // Lanes past the run's end are worked out and not used: kept
+            // in range, so the conversion has a number to convert.
+            const current: U = @min(@as(U, @intFromFloat(@min(position, @as(D, @splat(@floatFromInt(source_frames)))))), last_pair);
+            currents[at..][0..lanes].* = current;
+            fractions[at..][0..lanes].* = @as(V, @floatCast(position - @as(D, @floatFromInt(current))));
+        }
         for (0..channels) |channel| {
-            const from = source[channel * source_frames ..];
-            samples.items[channel * frames + frame] = from[current] + (from[current + 1] - from[current]) * fraction;
+            const from = source[channel * stride ..];
+            const to = samples.items[channel * frames + start ..][0..count];
+            for (to, currents[0..count], fractions[0..count]) |*sample, current, fraction| {
+                sample.* = from[current] + (from[current + 1] - from[current]) * fraction;
+            }
         }
     }
     // The last frame takes the source's last directly: the loop above
     // only ever comes up to it.
-    for (0..channels) |channel| samples.items[channel * frames + frames - 1] = source[channel * source_frames + source_frames - 1];
+    for (0..channels) |channel| samples.items[channel * frames + frames - 1] = source[channel * stride + source_frames - 1];
 }
 
 /// `source_channels` mixed up or down to `channels`: mono, stereo,
@@ -210,6 +353,70 @@ fn convert(gpa: Allocator, frames: u32, source_channels: u32, source: []const f3
                 else => {},
             },
             else => {},
+        }
+    }
+}
+
+const testing = std.testing;
+const clips = @import("clips.zig");
+
+test "a voice's bus added in one pass gives what generating it and adding does, to the bit" {
+    const gpa = testing.allocator;
+    var prng = std.Random.DefaultPrng.init(0xb05);
+    const random = prng.random();
+    const frames = 1024;
+    // A second and a bit of mono and of stereo.
+    var mono_samples: [50000]f32 = undefined;
+    var stereo_samples: [100000]f32 = undefined;
+    for (&mono_samples) |*s| s.* = random.float(f32) - 0.5;
+    for (&stereo_samples) |*s| s.* = random.float(f32) - 0.5;
+    const mono = try clips.Data.initPcm(gpa, 1, 44100, &mono_samples);
+    defer mono.destroy(gpa);
+    const stereo = try clips.Data.initPcm(gpa, 2, 48000, &stereo_samples);
+    defer stereo.destroy(gpa);
+
+    for ([_]*clips.Data{ mono, stereo }) |data| {
+        for ([_]f32{ 1, 0.93, 1.21 }) |speed| {
+            for ([_]bool{ false, true }) |looping| {
+                // The same voice twice: one bus added the long way, one the short.
+                var buses: [2]*Bus = undefined;
+                var streams: [2]*Stream = undefined;
+                var processors: [2][2]*Processor = undefined;
+                const gain = random.float(f32) * 1.5;
+                const pan = random.float(f32) * 2 - 1;
+                for (&buses, &streams, &processors) |*bus, *stream, *pair| {
+                    bus.* = try Bus.create(gpa);
+                    stream.* = try Stream.create(gpa, data, null);
+                    try stream.*.setOutput(gpa, bus.*);
+                    stream.*.looping = looping;
+                    stream.*.setSpeed(speed);
+                    stream.*.seek(data.frames() - 3000);
+                    stream.*.play();
+                    pair[0] = try Processor.create(gpa, .{ .gain = gain });
+                    pair[1] = try Processor.create(gpa, .{ .pan = pan });
+                    for (pair) |processor| try bus.*.addProcessor(gpa, processor);
+                }
+                defer for (buses, streams, processors) |bus, stream, pair| {
+                    for (pair) |processor| processor.destroy(gpa);
+                    stream.destroy(gpa);
+                    bus.destroy(gpa);
+                };
+                var scratch: std.ArrayList(f32) = .empty;
+                defer scratch.deinit(gpa);
+                var generated: std.ArrayList(f32) = .empty;
+                defer generated.deinit(gpa);
+                // Past the end, round again or stopped.
+                for (0..6) |_| {
+                    var want: [2 * frames]f32 = @splat(0.25);
+                    var got: [2 * frames]f32 = @splat(0.25);
+                    try buses[0].generate(gpa, frames, 2, 48000, &generated);
+                    add(&want, generated.items);
+                    try testing.expect(try buses[1].addSimple(gpa, frames, 2, 48000, &got, &scratch));
+                    try testing.expectEqualSlices(u32, @ptrCast(&want), @ptrCast(&got));
+                    try testing.expectEqual(streams[0].position, streams[1].position);
+                    try testing.expectEqual(streams[0].playing, streams[1].playing);
+                }
+            }
         }
     }
 }

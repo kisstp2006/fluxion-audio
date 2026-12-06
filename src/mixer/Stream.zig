@@ -126,7 +126,6 @@ pub fn seek(self: *Stream, to: u64) void {
 /// of one that does not.
 pub fn generate(self: *Stream, gpa: Allocator, frames: u32, samples: *std.ArrayList(f32)) Allocator.Error!void {
     try samples.resize(gpa, @as(usize, frames) * self.data.channels);
-    @memset(samples.items, 0);
 
     const length = self.data.frames();
     var done: u32 = 0;
@@ -148,9 +147,43 @@ pub fn generate(self: *Stream, gpa: Allocator, frames: u32, samples: *std.ArrayL
         }
         self.end();
     }
+    // Silence where the reading left off - only there: a reader writes every
+    // channel of every frame it hands over.
+    for (0..self.data.channels) |channel| @memset(samples.items[channel * frames ..][done..frames], 0);
 
     self.publish();
 }
+
+/// The next `frames` of a clip in memory where they are, rather than
+/// copied: what `generate` would hand over, when it would hand over that
+/// run whole and go on - a playing stream of samples in memory, at least
+/// `frames` short of its end, or at it and looping round after. Taken as
+/// `generate` takes them: the stream goes on past them and says so. Null,
+/// and nothing done, for anything else. Channel `c`'s are
+/// `samples[c * stride ..][0..frames]`.
+pub fn takeInPlace(self: *Stream, frames: u32) ?InPlace {
+    if (!self.playing or frames == 0) return null;
+    const source = switch (self.data.kind) {
+        .pcm => |samples| samples,
+        else => return null,
+    };
+    const cursor = &self.reader.pcm;
+    const total = self.data.frames();
+    if (cursor.* + frames > total) return null;
+    // One that plays its last frame now and does not loop ends, which
+    // `generate` does.
+    if (!self.looping and cursor.* + frames == total) return null;
+    const start: usize = @intCast(cursor.*);
+    cursor.* += frames;
+    self.position += frames;
+    self.publish();
+    return .{ .samples = source[start..], .stride = @intCast(total) };
+}
+
+pub const InPlace = struct {
+    samples: []const f32,
+    stride: usize,
+};
 
 /// Stopped at its end, back at the start, and said.
 fn end(self: *Stream) void {
