@@ -2,171 +2,161 @@
 
 const std = @import("std");
 
+// -ffp-contract=off: no multiply and add is fused, so every sample is the one
+// the arithmetic as written gives, on every machine and every core.
+// -fno-math-errno: a square root is the instruction, with no errno check.
+const c_flags: []const []const u8 = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off", "-fno-math-errno" };
+const core_dir = "Code/EnginePlugins/Audio/";
+const impl_dir = core_dir ++ "Implementation/";
+const test_dir = "UnitTests/EnginePluginsTest/Audio/";
+const data_dir = "Data/UnitTests/Audio";
+const trace = data_dir ++ "/zig_trace.bin";
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // The core is always optimised: a Debug build of it says nothing, and a
+    // debug build of a game still plays its sounds on the sound thread.
+    const core_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
+    const wasm = target.result.cpu.arch.isWasm();
 
-    const id = b.dependency("fluxion_id", .{ .target = target, .optimize = optimize });
+    const static = coreLibrary(b, target, core_optimize, "fluxion_audio_static", .static);
+    const shared = coreLibrary(b, target, core_optimize, "fluxion_audio", .dynamic);
+    const native = b.step("native", "Build the C core as a static and a shared library, with its header");
+    native.dependOn(&b.addInstallArtifact(static, .{}).step);
+    if (!wasm) native.dependOn(&b.addInstallArtifact(shared, .{}).step);
+    b.getInstallStep().dependOn(native);
 
-    // The importable module. Consumers do:
-    //   const audio = @import("fluxion_audio");
-    const mod = b.addModule("fluxion_audio", .{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "fluxion_id", .module = id.module("fluxion_id") },
-        },
-    });
-
-    // The page's half of the `web` backend: `src/backend/web.js`, which a
-    // program that runs in a browser installs beside its module as
-    // `fluxion-audio.js`. Taken by name: dep.namedLazyPath("fluxion-audio.js").
-    b.addNamedLazyPath("fluxion-audio.js", b.path("src/backend/web.js"));
-
+    // The page's half of the `web` backend, which a program in a browser
+    // installs beside its module: dep.namedLazyPath("fluxion-audio.js").
+    b.addNamedLazyPath("fluxion-audio.js", b.path(impl_dir ++ "Web/fluxion-audio.js"));
     // stb_vorbis's licence, the Unlicense, for a program that lists what is
     // built into it: dep.namedLazyPath("stb_vorbis.txt").
-    b.addNamedLazyPath("stb_vorbis.txt", b.path("src/native/third_party/stb_vorbis-UNLICENSE.txt"));
+    b.addNamedLazyPath("stb_vorbis.txt", b.path("Code/ThirdParty/stb_vorbis/UNLICENSE.txt"));
 
-    addNative(b, mod, target, optimize);
-    const is_windows = target.result.os.tag == .windows;
+    // zig build test: the C API from C, against what the Zig library did. The
+    // test builds the trigonometry from its source, to hold it to the trace.
+    const c_test_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    includes(b, c_test_mod);
+    c_test_mod.addCSourceFiles(.{ .root = b.path(test_dir), .files = &.{ "audio_c.c", "audio_scenes.c" }, .flags = c_flags });
+    c_test_mod.addCSourceFile(.{ .file = b.path(impl_dir ++ "fluxion_audio_trig.c"), .flags = c_flags });
+    c_test_mod.linkLibrary(static);
+    const c_test = b.addExecutable(.{ .name = "fluxion-audio-c-tests", .root_module = c_test_mod });
+    const run_c_test = b.addRunArtifact(c_test);
+    run_c_test.addDirectoryArg(b.path(data_dir));
+    run_c_test.expectExitCode(0);
+    const test_step = b.step("test", "Run the C API tests, and build the core for a browser");
+    test_step.dependOn(&run_c_test.step);
+    const page = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
+    test_step.dependOn(&coreLibrary(b, page, .small, "fluxion_audio_page", .static).step);
 
-    // zig build test
-    const tests = b.addTest(.{
-        .name = "fluxion-audio-tests",
-        .root_module = mod,
-    });
-    const run_tests = b.addRunArtifact(tests);
-    const test_step = b.step("test", "Run the library test suite");
-    test_step.dependOn(&run_tests.step);
+    // zig build bench [-- --out audio.json]: the mixer at 1 to 128 voices,
+    // pitch-shifted and decoding, and the decoders and WAVE reading alone.
+    const bench_mod = b.createModule(.{ .target = target, .optimize = core_optimize, .link_libc = true });
+    includes(b, bench_mod);
+    bench_mod.addCSourceFile(.{ .file = b.path("Tools/Bench/bench.c"), .flags = c_flags });
+    bench_mod.linkLibrary(static);
+    const bench = b.addExecutable(.{ .name = "fluxion-audio-bench", .root_module = bench_mod });
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.addArg("--data");
+    run_bench.addDirectoryArg(b.path(data_dir));
+    run_bench.addPassthruArgs();
+    b.step("bench", "Time the mixer at several voice counts, and the decoders").dependOn(&run_bench.step);
 
-    // zig build docs -> zig-out/docs
-    const docs_lib = b.addLibrary(.{
-        .name = "fluxion-audio",
-        .root_module = mod,
-    });
-    const install_docs = b.addInstallDirectory(.{
-        .source_dir = docs_lib.getEmittedDocs(),
-        .install_dir = .prefix,
-        .install_subdir = "docs",
-    });
-    const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
-    docs_step.dependOn(&install_docs.step);
-
-    // zig build bench [-- --out audio.json]: the mixer at several voice
-    // counts and the decoders, timed, on sound made here and the clips in
-    // `src/testdata`. Always optimised, the library too: a debug build's
-    // timings say nothing.
-    {
-        const bench_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
-        const bench_id = b.dependency("fluxion_id", .{ .target = target, .optimize = bench_optimize });
-        const bench_lib = b.createModule(.{
-            .root_source_file = b.path("src/root.zig"),
-            .target = target,
-            .optimize = bench_optimize,
-            .link_libc = true,
-            .imports = &.{.{ .name = "fluxion_id", .module = bench_id.module("fluxion_id") }},
-        });
-        addNative(b, bench_lib, target, bench_optimize);
-        const bench_mod = b.createModule(.{
-            .root_source_file = b.path("bench/bench.zig"),
-            .target = target,
-            .optimize = bench_optimize,
-            .link_libc = true,
-            .imports = &.{
-                .{ .name = "fluxion_audio", .module = bench_lib },
-                // The library's own: one module, as one file must be.
-                .{ .name = "decoders_c", .module = bench_lib.import_table.get("decoders_c").? },
-            },
-        });
-        const bench = b.addExecutable(.{ .name = "fluxion-audio-bench", .root_module = bench_mod });
-        const run_bench = b.addRunArtifact(bench);
-        run_bench.addArg("--testdata");
-        run_bench.addDirectoryArg(b.path("src"));
-        run_bench.addPassthruArgs();
-        b.step("bench", "Time the mixer at several voice counts, and the decoders").dependOn(&run_bench.step);
+    // zig build example-tone: a second of 440 Hz through WASAPI. It makes
+    // sound, so it is no test.
+    if (target.result.os.tag == .windows) {
+        const tone_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+        includes(b, tone_mod);
+        tone_mod.addCSourceFile(.{ .file = b.path("Tools/Examples/tone.c"), .flags = c_flags });
+        tone_mod.linkLibrary(static);
+        const tone = b.addExecutable(.{ .name = "fluxion-audio-tone", .root_module = tone_mod });
+        b.step("example-tone", "Play a one-second tone through WASAPI").dependOn(&b.addRunArtifact(tone).step);
     }
 
-    // zig build example-tone - makes actual sound, so it is not part of
-    // `zig build test`.
-    if (is_windows) {
-        const tone = b.addExecutable(.{
-            .name = "fluxion-audio-tone",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("examples/tone.zig"),
-                .target = target,
-                .optimize = optimize,
-                .imports = &.{.{ .name = "fluxion_audio", .module = mod }},
-            }),
-        });
-        b.installArtifact(tone);
-        const run_tone = b.addRunArtifact(tone);
-        run_tone.step.dependOn(b.getInstallStep());
-        b.step("example-tone", "Play a one-second tone through WASAPI").dependOn(&run_tone.step);
-    }
+    // zig build test-c3: the C3 module's tests, against the static library.
+    const c3c = b.option([]const u8, "c3c", "Path to the C3 compiler (c3c)") orelse "c3c";
+    const c3 = b.addSystemCommand(&.{ c3c, "compile-test", "--test-quiet" });
+    c3.addFileArg2(b.path(core_dir ++ "C3/fluxion_audio.c3"), .{ .make_absolute = true });
+    c3.addFileArg2(b.path(test_dir ++ "fluxion_audio_test.c3"), .{ .make_absolute = true });
+    c3.addArg("-l");
+    c3.addFileArg2(static.getEmittedBin(), .{ .make_absolute = true });
+    if (target.result.os.tag == .windows) c3.addArgs(&.{ "-l", "kernel32", "-l", "ole32" });
+    c3.addArg("--obj-out");
+    _ = c3.addOutputDirectoryArg2("c3-obj", .{ .make_absolute = true });
+    c3.addArg("-o");
+    _ = c3.addOutputFileArg2("fluxion-audio-c3-tests", .{ .make_absolute = true });
+    const c3_scratch = b.addWriteFiles();
+    _ = c3_scratch.add("README", "c3c working directory");
+    c3.setCwd(c3_scratch.getDirectory());
+    b.step("test-c3", "Run the C3 module's tests").dependOn(&c3.step);
+
+    // zig build test-managed: the C# layer against the shared library.
+    const dotnet = b.option([]const u8, "dotnet", "Path to the .NET SDK's dotnet") orelse "dotnet";
+    const managed = b.addSystemCommand(&.{ dotnet, "run", "--project" });
+    managed.addFileArg(b.path(test_dir ++ "Fluxion.Audio.Tests/Fluxion.Audio.Tests.csproj"));
+    managed.addArgs(&.{ "--configuration", "Release" });
+    managed.addDirectoryArg2(shared.getEmittedBin().dirname(), .{ .prefix = "--property:FluxionAudioNativeDir=", .make_absolute = true });
+    managed.addArg("--");
+    managed.addDirectoryArg2(b.path(data_dir), .{ .make_absolute = true });
+    b.step("test-managed", "Run the C# layer's tests (.NET 10)").dependOn(&managed.step);
 }
 
-/// The module's C - the two decoders and the backends' output - and what
-/// Zig sees of it, for the library's module and for the benchmark's copy of
-/// it, which is built optimised whatever the rest is.
-fn addNative(b: *std.Build, mod: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) void {
-    // The two decoders the mixer reads compressed clips with, as C - the
-    // mixer itself is Zig (`src/mixer`), on every target, the browser too.
-    //
-    // Built without the checks a safe build puts into C: both decoders put
-    // numbers together a byte at a time, shifting a byte into the sign of an
-    // int, which is right on every target and stops such a build - an Ogg
-    // page whose checksum has its top bit set, half of all there are.
-    mod.addIncludePath(b.path("src/native"));
-    // What Zig sees of the C: the two decoders' declarations, and the backends' output.
-    mod.addImport("decoders_c", translateHeader(b, target, optimize, "src/native/decoders.h"));
-    mod.addImport("output_c", translateHeader(b, target, optimize, "src/native/output.h"));
-    //
-    // And built optimised whatever the rest is: a debug build of a game, an
-    // editor's, still plays its sounds, and decoding at -O0 costs several
-    // times what it does at -O2 - on the thread that makes the sound. The
-    // flags are a release build's own (what Zig gives C at ReleaseFast) and
-    // come after Zig's, so they win; the samples are the same either way.
-    const decoder_flags: []const []const u8 = if (optimize == .debug)
-        &.{ "-fno-sanitize=undefined", "-O2", "-DNDEBUG", "-fno-stack-protector" }
-    else
-        &.{"-fno-sanitize=undefined"};
-    mod.addCSourceFiles(.{ .files = &.{ "src/native/vorbis.c", "src/native/mp3.c" }, .flags = decoder_flags });
-
-    // The `wasapi` backend's COM calls - a base OS component on every
-    // Windows install, so this is a plain link rather than the dynamic
-    // loading `fluxion-platform` uses for backends a machine might lack.
-    const is_windows = target.result.os.tag == .windows;
-    if (is_windows) mod.linkSystemLibrary("ole32", .{});
-
-    // The `alsa` and `opensl` backends: one per target, never both. ALSA is
-    // opened as the program runs, not linked - see `backends/alsa.cpp` - so a
-    // Linux build needs nothing of it, and runs silent on a machine without
-    // it; `dl` is glibc's home for `dlopen` before 2.34.
-    const is_android = target.result.abi == .android;
-    const is_linux_desktop = target.result.os.tag == .linux and !is_android;
-    if (is_linux_desktop) {
-        mod.link_libcpp = true;
-        mod.addCSourceFiles(.{ .files = &.{"src/native/backends/alsa.cpp"}, .flags = &.{"-std=c++17"} });
-        mod.linkSystemLibrary("dl", .{});
-    }
-    if (is_android) {
-        mod.link_libcpp = true;
-        mod.addCSourceFiles(.{ .files = &.{"src/native/backends/opensl.cpp"}, .flags = &.{"-std=c++17"} });
-        mod.linkSystemLibrary("OpenSLES", .{});
-    }
+/// The headers the core and everything over it include: its own, Fluxion
+/// Id's and the Foundation's.
+fn includes(b: *std.Build, m: *std.Build.Module) void {
+    m.addIncludePath(b.path(core_dir));
+    m.addIncludePath(b.path(impl_dir));
+    m.addIncludePath(b.path("Code/ThirdParty"));
+    const foundation = b.dependency("fluxion_foundation", .{});
+    m.addIncludePath(foundation.path("Code/Foundation/Basics"));
+    m.addIncludePath(foundation.path("Code/Foundation/Testing"));
+    m.addIncludePath(b.dependency("fluxion_id", .{}).path("Code/Foundation/Ids"));
 }
 
-/// A header of this package's C as Zig sees it: translated, which is what
-/// `@cImport` of it was before Zig took that builtin away.
-fn translateHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, header: []const u8) *std.Build.Module {
-    const translate = b.addTranslateC(.{
-        .root_source_file = b.path(header),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    translate.addIncludePath(b.path("src/native"));
-    return translate.createModule();
+fn coreLibrary(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.lang.Optimize,
+    name: []const u8,
+    linkage: std.builtin.LinkMode,
+) *std.Build.Step.Compile {
+    const shared = linkage == .dynamic;
+    const os = target.result.os.tag;
+    const android = target.result.abi == .android;
+    const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    includes(b, m);
+    // A fast build of the core is -O3, what Zig's ReleaseFast gives Zig code
+    // (Zig gives C -O2).
+    const fast: []const []const u8 = if (optimize == .fast) &.{"-O3"} else &.{};
+    const exported: []const []const u8 = if (shared) &.{ "-DFX_AUDIO_SHARED", "-DFX_AUDIO_BUILD" } else &.{};
+    const flags = std.mem.concat(b.allocator, []const u8, &.{ c_flags, fast, exported }) catch @panic("out of memory");
+    // One translation unit, which includes the others and the platform's
+    // backend: see fluxion_audio_unit.c.
+    m.addCSourceFiles(.{ .root = b.path(impl_dir), .files = &.{"fluxion_audio_unit.c"}, .flags = flags });
+    // The two decoders, without the checks a safe build puts into C: both
+    // shift a byte into the sign of an int, which is right on every target and
+    // stops such a build. Their contraction stays clang's own, what the
+    // reference decodes were made with; a fast build of them is -O3 too.
+    const decoder_flags: []const []const u8 = switch (optimize) {
+        .debug => &.{ "-fno-sanitize=undefined", "-O2", "-DNDEBUG", "-fno-stack-protector" },
+        .fast => &.{ "-fno-sanitize=undefined", "-O3" },
+        else => &.{"-fno-sanitize=undefined"},
+    };
+    m.addCSourceFiles(.{ .root = b.path(impl_dir), .files = &.{ "fluxion_audio_vorbis.c", "fluxion_audio_mp3.c" }, .flags = decoder_flags });
+    // WASAPI's COM is in every Windows; ALSA is opened as the program runs,
+    // and `dl` is glibc's home for dlopen before 2.34; OpenSL ES is Android's.
+    if (os == .windows) m.linkSystemLibrary("ole32", .{});
+    if (os == .linux and !android) {
+        m.linkSystemLibrary("dl", .{});
+        m.linkSystemLibrary("pthread", .{});
+    }
+    if (android) m.linkSystemLibrary("OpenSLES", .{});
+    const lib = b.addLibrary(.{ .name = name, .linkage = linkage, .root_module = m });
+    // Its stack probes (__chkstk_ms on Windows) come from compiler-rt, which a
+    // C3 or C program linking the static library would not otherwise have.
+    if (!shared) lib.bundle_compiler_rt = true;
+    lib.installHeader(b.path(core_dir ++ "fluxion_audio.h"), "fluxion_audio.h");
+    lib.installHeader(b.dependency("fluxion_foundation", .{}).path("Code/Foundation/Basics/fluxion_basics.h"), "fluxion_basics.h");
+    return lib;
 }
