@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* WASAPI in shared mode, at the endpoint's own mix format, fed from a thread
  * of its own every 20 ms out of a 200 ms buffer. COM comes with every Windows,
  * so ole32 is linked rather than opened. */

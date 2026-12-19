@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * Fluxion Audio - clips, voices, and one mixer graph underneath, on whichever
  * sound API the machine has.

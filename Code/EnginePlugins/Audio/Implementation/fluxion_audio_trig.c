@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 AND MIT */
+/* SPDX-License-Identifier: (MIT OR Apache-2.0) AND MIT */
 /* Sine, cosine and arc tangent of a float, the core's own, so an oscillator
  * and the pitch shift give the same samples on every machine and every C
  * library: musl's sinf, cosf and atan2f, as Zig's compiler-rt and standard

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 AND WOL */
+/* SPDX-License-Identifier: (MIT OR Apache-2.0) AND WOL */
 /* The pitch shift: a phase vocoder, an octave down to an octave up, one
  * shifter a channel, and at 1 nothing at all.
  *

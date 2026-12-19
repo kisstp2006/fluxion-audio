@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The C3 module against the C core: the backends, a voice through the
 // mixer, submixes, oscillators and WAVE files. Run with
 // `zig build test-c3 -Dc3c=<path to c3c>`.

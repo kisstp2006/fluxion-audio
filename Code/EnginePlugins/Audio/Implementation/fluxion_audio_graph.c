@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The mixer graph: buses, clips, streams and processors in one table and one
  * id space, and the queue of changes that rebuilds it - the one seam between
  * the thread that calls a device and the one that pulls samples out of the

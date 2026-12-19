@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* Web Audio, through fluxion-audio.js: the page asks for more between the
  * module's own calls, by fluxion_audio_pull, and sends it to a worklet. */
 

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A second of 440 Hz through WASAPI: zig build example-tone. It needs a sound
  * device and makes sound, so it is run by hand and is no test. */
 #include <math.h>

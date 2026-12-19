@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 <*
  Fluxion Audio for C3: clips, voices and submixes on one mixer graph, through
  its C core (../fluxion_audio.h). Link the static library (`zig build native`

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The scenes the Zig library traced, played again through the C API and held
  * to its trace word for word: sine, cosine and arc tangent over the whole
  * range, then voices, pitch shifts, submixes, oscillators, every channel

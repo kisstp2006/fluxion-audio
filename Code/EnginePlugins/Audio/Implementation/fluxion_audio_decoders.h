@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* What the clips see of the two decoders: their declarations only. Each is
  * compiled in a file of its own (fluxion_audio_vorbis.c, fluxion_audio_mp3.c):
  * the two have static functions of the same name. */

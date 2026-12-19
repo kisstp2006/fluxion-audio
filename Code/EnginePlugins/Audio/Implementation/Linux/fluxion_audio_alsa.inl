@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* ALSA's default device, opened as the program runs rather than linked: a
  * build for Linux runs - silent - on a machine without it, and builds on one
  * without its headers. What is declared here is the part of alsa/asoundlib.h

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The mixer, timed: a block of 1024 stereo frames at 48 kHz with 1 to 128
  * voices of samples in memory, with their speeds varied, pitch-shifted, and of
  * Ogg Vorbis and MP3 decoded as they play; a voice played and stopped; WAVE

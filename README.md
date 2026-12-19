@@ -200,8 +200,9 @@ Zig library.
 
 ## License
 
-This package is CC0-1.0 (see `LICENSE`) - public domain, no attribution
-required. Four pieces are someone else's work and keep their own licence:
+This package is MIT OR Apache-2.0, at your option (see `LICENSE-MIT` and
+`LICENSE-APACHE`). Four pieces are someone else's work and keep their own
+licence:
 
 | File | What it is | License |
 | --- | --- | --- |

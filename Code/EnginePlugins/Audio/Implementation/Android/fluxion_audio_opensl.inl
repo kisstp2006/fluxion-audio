@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* An OpenSL ES output mix and a player on a queue of two buffers, each 20 ms
  * of 16-bit sound mixed when the last one was taken. */
 

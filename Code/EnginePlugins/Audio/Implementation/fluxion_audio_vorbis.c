@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 
 /* stb_vorbis, which the mixer reads Ogg Vorbis clips with. It is only ever
    given bytes already in memory, so it has no stdio. minimp3 is in a file of

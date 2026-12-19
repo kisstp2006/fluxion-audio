@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A clip being played: a place in it, the bus it feeds, and how it goes -
  * looping or not, at what speed - said to a voice state any thread reads. */
 

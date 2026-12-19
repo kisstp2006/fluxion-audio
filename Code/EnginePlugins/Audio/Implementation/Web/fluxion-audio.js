@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // The other side of `Web/fluxion_audio_web.inl`: a page's sound card, fed from fluxion-audio's
 // mixer. Installed beside a program as `fluxion-audio.js` - one file, no

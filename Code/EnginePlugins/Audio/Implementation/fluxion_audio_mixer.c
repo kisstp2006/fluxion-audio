@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The mixer backend: a clip is a graph's data, a voice a stream feeding a bus
  * of its own - with a gain, a pan and a pitch shift on it - into the master
  * or a submix. The output backends are this with an au_output attached, which

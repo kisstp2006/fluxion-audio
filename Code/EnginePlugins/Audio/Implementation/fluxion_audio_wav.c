@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* RIFF WAVE files: read in whole into planar floats, and written as a tool
  * writes them. One loop per sample size, so the hot one has no switch in it. */
 

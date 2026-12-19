@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* The C API from C: devices and openers, handles, the mixer's voices, submixes,
  * oscillators and decoders, and WAVE files, as the Zig library's tests asked
  * them; then the scenes, to the bit against the Zig library's trace.

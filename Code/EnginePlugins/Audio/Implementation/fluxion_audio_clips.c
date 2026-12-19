@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* What a clip is - samples in memory, a waveform made as it plays, or the
  * bytes of an Ogg Vorbis or MP3 file decoded as they play - and a place being
  * read in one. Coming to the end and going round again are the stream's. */

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* A device: one backend, and the clips, voices and submixes made on it behind
  * generational handles, checked here before the backend sees them. The none
  * backend is here too: every call succeeds and nothing plays. */

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The C# layer against the C core: layouts, the backends, voices, submixes,
 // oscillators, WAVE files, and the Zig library's voices scene made again from
 // C# to the bit. Run with `zig build test-managed`.

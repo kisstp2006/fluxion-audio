@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: CC0-1.0 */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* What a bus does to what it mixed: a gain, a stereo pan, or a pitch shift
  * that keeps the length (fluxion_audio_vocoder.c). */
 
