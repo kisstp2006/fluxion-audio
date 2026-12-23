@@ -171,6 +171,16 @@ typedef struct au_processor {
     au_pitch pitch;
 } au_processor;
 
+/* A pan is heard on two speakers and on eight; four and six keep what the Zig
+ * library's trace has, which is none. */
+static inline bool au_pans(uint32_t channels) { return channels == 2 || channels == 8; }
+/* What a pan leaves of channel `c`: left and right in turn, but for the centre
+ * and the low one of eight, which it leaves alone. */
+static inline float au_pan_factor(float pan, uint32_t c) {
+    if (c == 2 || c == 3) return 1;
+    if (c & 1) return pan >= 0 ? 1 : 1 + pan;
+    return pan <= 0 ? 1 : 1 - pan;
+}
 AU_FN au_processor *au_processor_create(uint32_t kind, float value);
 AU_FN void au_processor_destroy(au_processor *processor);
 AU_FN void au_processor_process(au_processor *processor, uint32_t frames, uint32_t channels, uint32_t sample_rate,

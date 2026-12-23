@@ -125,8 +125,9 @@ static bool resample_strided(uint32_t channels, uint32_t source_frames, const fl
     return true;
 }
 
-/* `source_channels` mixed up or down to `channels`: mono, stereo, quad and
- * 5.1, the centre and the surrounds a little under the fronts. */
+/* `source_channels` mixed up or down to `channels`: mono, stereo, quad, 5.1
+ * and 7.1, the centre and the surrounds a little under the fronts. Between any
+ * other counts each channel goes to its own, so that no output is silent. */
 static bool convert(uint32_t frames, uint32_t source_channels, const float *s, uint32_t channels, au_floats *samples) {
     if (!au_resize(samples, (size_t)frames * channels)) return false;
     float *out = samples->items;
@@ -140,17 +141,20 @@ static bool convert(uint32_t frames, uint32_t source_channels, const float *s, u
     for (size_t f = 0; f < n; f++) {
         switch (pair) {
         case 0x12:
-        case 0x14: out[f] = s[f], out[n + f] = s[f]; break;
+        case 0x14:
+        case 0x18: out[f] = s[f], out[n + f] = s[f]; break;
         case 0x16: out[2 * n + f] = s[f]; break;
         case 0x21: out[f] = (s[f] + s[n + f]) * 0.5f; break;
         case 0x24:
-        case 0x26: out[f] = s[f], out[n + f] = s[n + f]; break;
+        case 0x26:
+        case 0x28: out[f] = s[f], out[n + f] = s[n + f]; break;
         case 0x41: out[f] = (s[f] + s[n + f] + s[2 * n + f] + s[3 * n + f]) * 0.25f; break;
         case 0x42:
             out[f] = (s[f] + s[2 * n + f]) * 0.5f;
             out[n + f] = (s[n + f] + s[3 * n + f]) * 0.5f;
             break;
         case 0x46:
+        case 0x48:
             out[f] = s[f], out[n + f] = s[n + f];
             out[4 * n + f] = s[2 * n + f], out[5 * n + f] = s[3 * n + f];
             break;
@@ -164,7 +168,27 @@ static bool convert(uint32_t frames, uint32_t source_channels, const float *s, u
             out[n + f] = s[n + f] + s[2 * n + f] * 0.7071f;
             out[2 * n + f] = s[4 * n + f], out[3 * n + f] = s[5 * n + f];
             break;
-        default: return true;
+        case 0x81:
+            out[f] = (s[f] + s[n + f]) * 0.7071f + s[2 * n + f] +
+                     (s[4 * n + f] + s[5 * n + f] + s[6 * n + f] + s[7 * n + f]) * 0.5f;
+            break;
+        case 0x82:
+            out[f] = s[f] + (s[2 * n + f] + s[4 * n + f] + s[6 * n + f]) * 0.7071f;
+            out[n + f] = s[n + f] + (s[2 * n + f] + s[5 * n + f] + s[7 * n + f]) * 0.7071f;
+            break;
+        case 0x84:
+            out[f] = s[f] + s[2 * n + f] * 0.7071f;
+            out[n + f] = s[n + f] + s[2 * n + f] * 0.7071f;
+            out[2 * n + f] = s[4 * n + f] + s[6 * n + f] * 0.7071f;
+            out[3 * n + f] = s[5 * n + f] + s[7 * n + f] * 0.7071f;
+            break;
+        case 0x86:
+            for (uint32_t c = 0; c < channels; c++) out[c * n + f] = s[c * n + f];
+            out[4 * n + f] += s[6 * n + f] * 0.7071f, out[5 * n + f] += s[7 * n + f] * 0.7071f;
+            break;
+        default:
+            for (uint32_t c = 0; c < channels && c < source_channels; c++) out[c * n + f] = s[c * n + f];
+            if (source_channels == 1) out[n + f] = s[f];
         }
     }
     return true;
@@ -238,9 +262,8 @@ static int add_simple(au_bus *bus, uint32_t frames, uint32_t channels, uint32_t 
             count++;
             break;
         case AU_PAN:
-            if (channels != 2) continue;
-            factors[0][count] = value <= 0 ? 1 : 1 - value;
-            factors[1][count] = value >= 0 ? 1 : 1 + value;
+            if (!au_pans(channels)) continue;
+            for (uint32_t c = 0; c < channels; c++) factors[c][count] = au_pan_factor(value, c);
             count++;
             break;
         default:

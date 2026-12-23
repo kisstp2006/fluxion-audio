@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* What a bus does to what it mixed: a gain, a stereo pan, or a pitch shift
+/* What a bus does to what it mixed: a gain, a pan, or a pitch shift
  * that keeps the length (fluxion_audio_vocoder.c). */
 
 #include "fluxion_audio_internal.h"
@@ -28,10 +28,11 @@ AU_FN void au_processor_process(au_processor *processor, uint32_t frames, uint32
         for (size_t i = 0, n = (size_t)frames * channels; i < n; i++) samples[i] *= value;
         break;
     case AU_PAN: {
-        if (channels != 2) return;
-        float left = value <= 0 ? 1 : 1 - value, right = value >= 0 ? 1 : 1 + value;
-        for (uint32_t i = 0; i < frames; i++) samples[i] *= left;
-        for (uint32_t i = 0; i < frames; i++) samples[frames + i] *= right;
+        if (!au_pans(channels)) return;
+        for (uint32_t c = 0; c < channels; c++) {
+            const float factor = au_pan_factor(value, c);
+            for (uint32_t i = 0; i < frames; i++) samples[(size_t)c * frames + i] *= factor;
+        }
         break;
     }
     default: au_pitch_process(&processor->pitch, frames, channels, sample_rate, samples);

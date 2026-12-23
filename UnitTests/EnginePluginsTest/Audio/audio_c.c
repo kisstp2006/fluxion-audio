@@ -413,6 +413,60 @@ static audio_file load(const char *dir, const char *name) {
     return f;
 }
 
+/* ---- Speakers ----------------------------------------------------------------- */
+
+enum { SPEAKER_FRAMES = 64, SPEAKER_RATE = 44100, MOST_SPEAKERS = 8 };
+
+/* How loud each of `speakers` is, from a clip of `channels` that is all ones, panned to `pan`. */
+static void speakers_hear(uint32_t channels, uint32_t speakers, float pan, float *loudness) {
+    fx_audio_device *d = open_on(FX_AUDIO_MIXER);
+    float ones[SPEAKER_FRAMES * MOST_SPEAKERS], out[SPEAKER_FRAMES * MOST_SPEAKERS];
+    for (size_t i = 0; i < sizeof ones / sizeof *ones; i++) ones[i] = 1;
+    fx_audio_clip_desc desc;
+    fx_audio_clip_desc_init(&desc, FX_AUDIO_PCM_F32);
+    desc.samples = ones, desc.count = SPEAKER_FRAMES * channels, desc.channels = channels, desc.sample_rate = SPEAKER_RATE;
+    fx_audio_clip clip;
+    OK(fx_audio_clip_load(d, &desc, &clip));
+    play(d, clip, PLAY(.pan = pan, .loop = true));
+    fx_audio_device_mix(d, speakers, SPEAKER_RATE, out, SPEAKER_FRAMES * speakers);
+    for (uint32_t c = 0; c < speakers; c++) loudness[c] = out[c * SPEAKER_FRAMES + SPEAKER_FRAMES / 2];
+    fx_audio_device_destroy(d);
+}
+
+static void test_speakers(void) {
+    static const uint32_t counts[] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    enum { COUNTS = sizeof counts / sizeof *counts };
+    float heard[MOST_SPEAKERS];
+    /* No clip is silent on any speakers. */
+    for (size_t i = 0; i < COUNTS; i++)
+        for (size_t k = 0; k < COUNTS; k++) {
+            speakers_hear(counts[i], counts[k], 0, heard);
+            float loudest = 0;
+            for (uint32_t c = 0; c < counts[k]; c++) loudest = fmaxf(loudest, heard[c]);
+            FX_CHECK(loudest >= 1);
+        }
+    /* One channel and two are heard from the front pair of eight, and from nowhere else. */
+    for (uint32_t channels = 1; channels <= 2; channels++) {
+        speakers_hear(channels, 8, 0, heard);
+        FX_CHECK(heard[0] == 1 && heard[1] == 1);
+        for (uint32_t c = 2; c < 8; c++) FX_CHECK(heard[c] == 0);
+    }
+    /* Four are the front and the back pair of eight. */
+    speakers_hear(4, 8, 0, heard);
+    FX_CHECK(heard[0] == 1 && heard[1] == 1 && heard[2] == 0 && heard[3] == 0 && heard[4] == 1 && heard[5] == 1 && heard[6] == 0);
+    /* A pan goes to its side on two speakers and on eight, and leaves the centre and the low one. */
+    for (uint32_t speakers = 2; speakers <= 8; speakers += 6) {
+        speakers_hear(2, speakers, -1, heard);
+        FX_CHECK(heard[0] == 1 && heard[1] == 0);
+        speakers_hear(1, speakers, -1, heard);
+        FX_CHECK(heard[0] == 1 && heard[1] == 0);
+        speakers_hear(2, speakers, 0.25f, heard);
+        FX_CHECK(heard[0] == 0.75f && heard[1] == 1);
+    }
+    speakers_hear(8, 8, 1, heard);
+    for (uint32_t c = 0; c < 8; c++) FX_CHECK(heard[c] == (c == 0 || c == 4 || c == 6 ? 0 : 1));
+}
+
 int main(int argc, char **argv) {
     FX_REQUIRE(argc == 2);
     audio_file trace = load(argv[1], "zig_trace.bin"), ogg = load(argv[1], "tone.ogg"), mp3 = load(argv[1], "tone.mp3");
@@ -423,6 +477,7 @@ int main(int argc, char **argv) {
     test_oscillators();
     test_submixes();
     test_voices();
+    test_speakers();
     test_mp3(&mp3);
     test_wav();
     FX_CHECK(audio_scenes_match(&trace, &ogg, &mp3));
