@@ -13,7 +13,7 @@ const data_dir = "Data/UnitTests/Audio";
 const trace = data_dir ++ "/zig_trace.bin";
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = b.standardTargetOptions(.{ .default_target = oldestProcessor(b) });
     const optimize = b.standardOptimizeOption(.{});
     // The core is always optimised: a Debug build of it says nothing, and a
     // debug build of a game still plays its sounds on the sound thread.
@@ -159,4 +159,13 @@ fn coreLibrary(
     lib.installHeader(b.path(core_dir ++ "fluxion_audio.h"), "fluxion_audio.h");
     lib.installHeader(b.dependency("fluxion_foundation", .{}).path("Code/Foundation/Basics/fluxion_basics.h"), "fluxion_basics.h");
     return lib;
+}
+
+/// The oldest processor the library runs on, stated so that it does not depend
+/// on the building computer's own: x86-64-v3 (AVX2 and FMA), as the games
+/// compiled ahead of time are for. `-Dcpu` names another. A computer of another
+/// kind builds for itself.
+fn oldestProcessor(b: *std.Build) std.Target.Query {
+    if (b.graph.host.result.cpu.arch != .x86_64) return .{};
+    return .{ .cpu_model = .{ .explicit = &std.Target.x86.cpu.x86_64_v3 } };
 }

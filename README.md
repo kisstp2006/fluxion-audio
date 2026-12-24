@@ -191,6 +191,10 @@ zig build test-managed            # the C# layer (.NET 10)
 zig build bench [-- --out audio.json]
 ```
 
+On an x86-64 computer it is built for processors with AVX2 and FMA (x86-64-v3),
+whichever computer that is. `-Dcpu=` names another, `-Dcpu=native` its own; with
+`-Dtarget=` alone it is the plainest of that kind.
+
 [Fluxion Id](https://github.com/kisstp2006/fluxion-id) is compiled into the
 library: one library to link.
 
